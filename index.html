@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>lovers.io</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #121410;
+      color: #e8e2d0;
+      font-family: system-ui, sans-serif;
+    }
+    #lobby {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      padding-top: 80px;
+    }
+    h1 {
+      margin: 0;
+      font-family: "Bebas Neue", Impact, sans-serif;
+      font-size: 72px;
+      letter-spacing: 0.04em;
+      font-weight: 400;
+    }
+    button,
+    input {
+      font: inherit;
+      font-size: 18px;
+      padding: 10px 18px;
+      border: 1px solid #5c5a4e;
+      border-radius: 4px;
+      background: #1c1f18;
+      color: #e8e2d0;
+    }
+    button:hover {
+      background: #262a20;
+    }
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid #b5542b;
+      outline-offset: 2px;
+    }
+    #status {
+      min-height: 1.4em;
+      color: #b5542b;
+    }
+    #game {
+      display: none;
+      width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <main id="lobby">
+    <h1>lovers.io</h1>
+    <button id="create">Buat room</button>
+    <input id="code" placeholder="Kode room" maxlength="5" autocomplete="off" />
+    <button id="join">Gabung</button>
+    <p id="status"></p>
+  </main>
+  <div id="game"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="map.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

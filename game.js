@@ -1,13 +1,12 @@
+const socket = io();
+
 const lobbyEl = document.getElementById("lobby");
 const gameEl = document.getElementById("game");
 const statusEl = document.getElementById("status");
 const codeInput = document.getElementById("code");
 
-const ROOM_PREFIX = "lovers-";
-const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const TICK_MS = 50; // host menghitung 20 kali per detik
-const PLAYER_RADIUS = SIM.PLAYER_RADIUS;
-const PLAYER_MAX_HP = SIM.PLAYER_MAX_HP;
+const PLAYER_RADIUS = 14;
+const PLAYER_MAX_HP = 100;
 
 // Palet gelap dengan warna tanah dan cahaya yang tidak terlalu mencolok
 const COLORS = {
@@ -42,151 +41,30 @@ const COLORS = {
   zombie: { normal: 0x7d9a4f, miniboss: 0xc98a2b, boss: 0xa3322a },
 };
 
-// Keadaan jaringan dan game
-let role = null; // "host" atau "guest"
-let myId = null; // id peer sendiri
-let peer = null;
-let hostGame = null; // simulasi, hanya ada di host
-let hostLoop = null;
-let guestId = null; // id tamu, hanya di host
-let guestConn = null; // host: koneksi ke tamu
-let hostConn = null; // tamu: koneksi ke host
-let latestState = null; // state yang ditampilkan di layar
-let notice = ""; // pesan di HUD, misalnya pasangan keluar
+let latestState = null; // server yang menentukan semua posisi dan HP
 let phaserGame = null;
 
-document.getElementById("create").addEventListener("click", () => createRoom());
-document.getElementById("join").addEventListener("click", () => {
-  joinRoom(codeInput.value.trim().toUpperCase());
+document.getElementById("create").addEventListener("click", () => {
+  socket.emit("create-room", onJoinResult);
 });
 
-function setStatus(text) {
-  statusEl.textContent = text;
-}
+document.getElementById("join").addEventListener("click", () => {
+  socket.emit("join-room", codeInput.value, onJoinResult);
+});
 
-function randomCode() {
-  return Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
-}
-
-function resetNetwork() {
-  if (hostLoop) clearInterval(hostLoop);
-  hostLoop = null;
-  if (peer) peer.destroy();
-  peer = null;
-  myId = null;
-  hostGame = null;
-  guestId = null;
-  guestConn = null;
-  hostConn = null;
-  latestState = null;
-  notice = "";
-}
-
-// ---------- Host ----------
-
-function createRoom(attempt = 0) {
-  resetNetwork();
-  role = "host";
-  setStatus("Membuat room...");
-  const code = randomCode();
-  peer = new Peer(ROOM_PREFIX + code);
-
-  peer.on("open", (id) => {
-    myId = id;
-    setStatus(`Room ${code}. Kasih kode ini ke pasangan lu, lalu tunggu dia join.`);
-  });
-
-  peer.on("connection", (conn) => {
-    if (guestConn) {
-      conn.close(); // room cuma untuk 2 orang
-      return;
-    }
-    guestConn = conn;
-    guestId = conn.peer;
-    conn.on("data", onHostData);
-    conn.on("close", onGuestLeft);
-    if (conn.open) startHostGame(conn);
-    else conn.on("open", () => startHostGame(conn));
-  });
-
-  peer.on("error", (err) => {
-    // Kode yang kebetulan sama dengan room lain, coba kode baru
-    if (err.type === "unavailable-id" && attempt < 5) {
-      createRoom(attempt + 1);
-      return;
-    }
-    setStatus(`Gagal bikin room (${err.type}). Refresh halaman lalu coba lagi.`);
-  });
-}
-
-function startHostGame(conn) {
-  if (hostGame) return;
-  hostGame = SIM.createGame([myId, guestId]);
-  latestState = SIM.snapshot(hostGame);
-  conn.send({ t: "start" });
-  startGameUI();
-  hostLoop = setInterval(hostTick, TICK_MS);
-}
-
-function hostTick() {
-  const status = SIM.step(hostGame, TICK_MS / 1000);
-  latestState = SIM.snapshot(hostGame);
-  if (guestConn?.open) guestConn.send({ t: "state", state: latestState });
-  if (status !== "playing") clearInterval(hostLoop);
-}
-
-function onHostData(msg) {
-  if (!hostGame) return;
-  if (msg.t === "input") SIM.setInput(hostGame, guestId, msg.input);
-  else if (msg.t === "shoot") SIM.shoot(hostGame, guestId, Number(msg.angle));
-}
-
-function onGuestLeft() {
-  guestConn = null;
-  notice = "Pasangan keluar, game dihentikan.";
-  if (hostGame && hostGame.status === "playing") SIM.endGame(hostGame, "over");
-}
-
-// ---------- Tamu ----------
-
-function joinRoom(code) {
-  if (!code) {
-    setStatus("Masukin kode room dulu.");
+function onJoinResult(res) {
+  if (!res.ok) {
+    statusEl.textContent = res.error;
     return;
   }
-  resetNetwork();
-  role = "guest";
-  setStatus("Nyambung ke room...");
-  peer = new Peer();
-
-  peer.on("open", (id) => {
-    myId = id;
-    hostConn = peer.connect(ROOM_PREFIX + code, { reliable: true });
-    hostConn.on("data", onGuestData);
-    hostConn.on("close", onHostLeft);
-  });
-
-  peer.on("error", (err) => {
-    setStatus(err.type === "peer-unavailable"
-      ? "Room tidak ditemukan. Cek kodenya."
-      : `Gagal nyambung (${err.type}).`);
-  });
+  statusEl.textContent = `Room ${res.code}. Tunggu pasangan join...`;
 }
 
-function onGuestData(msg) {
-  if (msg.t === "start") startGameUI();
-  else if (msg.t === "state") latestState = msg.state;
-}
+socket.on("state", (state) => {
+  latestState = state;
+});
 
-function onHostLeft() {
-  hostConn = null;
-  notice = "Host keluar, room selesai.";
-}
-
-// ---------- Mulai game di kedua sisi ----------
-
-function startGameUI() {
-  if (phaserGame) return;
+socket.on("game-start", () => {
   lobbyEl.style.display = "none";
   gameEl.style.display = "block";
   phaserGame = new Phaser.Game({
@@ -195,7 +73,7 @@ function startGameUI() {
     width: MAP.width,
     height: MAP.height,
     backgroundColor: "#1a1d16",
-    // Ikut kepadatan piksel layar supaya gambar tetap tajam
+    // Ikut kepadatan piksel layar supaya gambar tetap tajam, tidak burik
     resolution: window.devicePixelRatio || 1,
     scale: {
       mode: Phaser.Scale.FIT,
@@ -203,7 +81,7 @@ function startGameUI() {
     },
     scene: MainScene,
   });
-}
+});
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
@@ -343,6 +221,7 @@ function makeZombieSprite(scene, z) {
   body.fillStyle(0x000000, 0.35).fillEllipse(0, r * 0.7, r * 2.2, r * 0.8);
 
   if (z.kind === "boss") {
+    // Duri di sekeliling boss
     body.fillStyle(0x6b1f19, 1);
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
@@ -377,7 +256,7 @@ function updateZombieSprite(c, z) {
   drawBar(c.getData("bar"), -w / 2, -r - 10, w, z.hp / z.maxHp);
 }
 
-// Buat sprite untuk item baru, geser pelan ke posisi terbaru, dan hapus yang sudah tidak ada
+// Buat sprite untuk item baru, update posisinya, dan hapus yang sudah tidak ada
 function syncSprites(map, items, create, update) {
   const seen = new Set();
   for (const item of items) {
@@ -387,10 +266,8 @@ function syncSprites(map, items, create, update) {
       c = create(item);
       map.set(item.id, c);
     }
-    // Lerp supaya gerak 20 kali per detik tetap halus di layar 60 fps
-    c.x += (item.x - c.x) * 0.5;
-    c.y += (item.y - c.y) * 0.5;
-    c.setDepth(c.y);
+    c.setPosition(item.x, item.y);
+    c.setDepth(item.y);
     update(c, item);
   }
   for (const [id, c] of map) {
@@ -409,7 +286,6 @@ class MainScene extends Phaser.Scene {
     this.playerSprites = new Map();
     this.zombieSprites = new Map();
     this.aimAngle = 0;
-    this.lastInputKey = "";
   }
 
   create() {
@@ -424,20 +300,17 @@ class MainScene extends Phaser.Scene {
 
     this.keys = this.input.keyboard.addKeys({ up: "W", left: "A", down: "S", right: "D" });
     this.cursors = this.input.keyboard.createCursorKeys();
+    this.lastInputKey = "";
 
     this.input.on("pointerdown", () => {
       const me = this.me();
       if (!me || me.hp <= 0) return;
-      if (role === "host") {
-        SIM.shoot(hostGame, myId, this.aimAngle);
-      } else if (hostConn?.open) {
-        hostConn.send({ t: "shoot", angle: this.aimAngle });
-      }
+      socket.emit("shoot", { angle: this.aimAngle });
     });
   }
 
   me() {
-    return latestState?.players.find((p) => p.id === myId);
+    return latestState?.players.find((p) => p.id === socket.id);
   }
 
   update() {
@@ -447,7 +320,7 @@ class MainScene extends Phaser.Scene {
       this.aimAngle = Phaser.Math.Angle.Between(me.x, me.y, pointer.worldX, pointer.worldY);
     }
 
-    // Kirim input hanya saat berubah. Host langsung masukin ke simulasi.
+    // Kirim input hanya saat berubah, server menyimpan input terakhir
     const input = {
       up: this.keys.up.isDown || this.cursors.up.isDown,
       down: this.keys.down.isDown || this.cursors.down.isDown,
@@ -456,12 +329,8 @@ class MainScene extends Phaser.Scene {
     };
     const key = JSON.stringify(input);
     if (key !== this.lastInputKey) {
+      socket.emit("input", input);
       this.lastInputKey = key;
-      if (role === "host" && hostGame) {
-        SIM.setInput(hostGame, myId, input);
-      } else if (hostConn?.open) {
-        hostConn.send({ t: "input", input });
-      }
     }
 
     if (latestState) this.render(latestState);
@@ -473,13 +342,12 @@ class MainScene extends Phaser.Scene {
     if (me) text += `\nHP ${me.hp}`;
     if (state.status === "over") text += "\n\nGame over";
     if (state.status === "victory") text += "\n\nBoss tumbang, kalian menang";
-    if (notice) text += `\n\n${notice}`;
     this.hud.setText(text);
 
     syncSprites(
       this.playerSprites,
       state.players,
-      (p) => makePlayerSprite(this, p, p.id === myId),
+      (p) => makePlayerSprite(this, p, p.id === socket.id),
       updatePlayerSprite
     );
 
@@ -490,6 +358,7 @@ class MainScene extends Phaser.Scene {
       updateZombieSprite
     );
 
-    this.playerSprites.get(myId)?.getData("gun")?.setRotation(this.aimAngle);
+    const selfSprite = this.playerSprites.get(socket.id);
+    selfSprite?.getData("gun")?.setRotation(this.aimAngle);
   }
 }
